@@ -374,7 +374,7 @@ class Game{
     if(this.mode===MODE_BR){
       this.player.x=WORLD/2+ (Math.random()-0.5)*500; this.player.y=WORLD/2+(Math.random()-0.5)*500;
       const names=['Bot Alpha','Bot Bravo','Bot Charlie','Bot Delta','Bot Echo','Bot Fox','Bot Ghost','Bot Hawk','Bot Ion'];
-      for(let i=0;i<9;i++){ const a=this.spawnBot(names[i],0,SKINS[(i+2)%SKINS.length].color, SKINS[(i+2)%SKINS.length].name); this.placeAway(a,1200+Math.random()*500); a.weapon=irnd(0,2); a.ammo=WMAG[a.weapon]; a.reserve=90; }
+      for(let i=0;i<9;i++){ const a=this.spawnBot(names[i],i+1,SKINS[(i+2)%SKINS.length].color, SKINS[(i+2)%SKINS.length].name); this.placeAway(a,1200+Math.random()*500); a.weapon=irnd(0,2); a.ammo=WMAG[a.weapon]; a.reserve=90; }
       for(let i=0;i<20;i++) this.spawnLoot(irnd(0,4), this.randPoint(120), null);
       this.npcs=[
         {name:'Mestre K',x:900,y:900,done:false,color:'#ffd54f',quest:'Elimine 2 inimigos',reward:'Cura + Rifle',type:0,goal:2,prog:0},
@@ -453,7 +453,7 @@ class Game{
 
   // ---------- Combat / helpers ----------
   emit(x,y,color,n,spd,size=3,life=0.5){
-    for(let i=0;i<n;i++){ const p=alloc(this.parts); p.x=x; p.y=y; const a=rnd(0,Math.PI*2), s=rnd(sp*0.2,spd); p.vx=Math.cos(a)*s; p.vy=Math.sin(a)*s; p.life=p.max=rnd(life*0.4,life); p.size=rnd(size*0.5,size*1.4); p.color=color; }
+    for(let i=0;i<n;i++){ const p=alloc(this.parts); p.x=x; p.y=y; const a=rnd(0,Math.PI*2), sv=rnd(spd*0.2,spd); p.vx=Math.cos(a)*sv; p.vy=Math.sin(a)*sv; p.life=p.max=rnd(life*0.4,life); p.size=rnd(size*0.5,size*1.4); p.color=color; }
   }
   shoot(a,angle,spreadMul){
     if(!a.alive||a.down||a.reloadT>0||a.fireCd>0) return;
@@ -797,7 +797,11 @@ Game.prototype.updateT5=function(dt){
 Game.prototype.updateZ=function(dt){
   // spawn
   if(this.spawnLeft>0){ this.spawnT-=dt; if(this.spawnT<=0){ this.spawnZombie(); this.spawnT=Math.max(0.35,1.1-this.wave*0.05); } }
-  else if(!this.zombies.some(z=>z.alive)){ this.between-=dt; if(this.between<=0){ if(this.between===0) this.between=3.5; this.between-=dt; } }
+  else if(!this.zombies.some(z=>z.alive)){
+    if(this.between<=0) this.between=3.0;
+    this.between-=dt;
+    if(this.between<=0){ this.startWave(this.wave+1); this.player.money+=120+this.wave*20; this.between=0; }
+  }
   if(this.spawnLeft<=0 && !this.zombies.some(z=>z.alive)){ this.between-=dt; if(this.between<=0){ this.startWave(this.wave+1); this.between=0; this.player.money+=120+this.wave*20; } }
 
   // zombie AI

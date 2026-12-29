@@ -68,6 +68,7 @@
         <button class="btn" id="btnSkins">Skins</button>
         <button class="btn" id="btnMissions">Missões</button>
         <button class="btn" id="btnHow">Como jogar</button>
+        <button class="btn cyan" id="btnMulti">Multiplayer Online</button>
       </div>
       <div class="hint" id="menuHint"></div>
     </div>
@@ -84,6 +85,24 @@
     <div class="card">
       <div class="topbar"><div><h2 style="margin:0;color:#8ef7ff">MISSÕES & PROGRESSÃO</h2><div class="sub" id="missionStats" style="margin:4px 0 0"></div></div><button class="btn" id="missionsBack">Voltar</button></div>
       <div id="missionList" style="margin-top:12px;display:grid;gap:10px"></div>
+    </div>
+  </div>
+  <div id="multi" class="overlay hidden">
+    <div class="card">
+      <div class="topbar"><div><h2 style="margin:0;color:#8ef7ff">MULTIPLAYER ONLINE</h2><div class="sub" style="margin:4px 0 0">Jogue com amigos pelo site (precisa do servidor server.js rodando).</div></div><button class="btn" id="multiBack">Voltar</button></div>
+      <div style="display:grid;gap:10px;margin-top:12px;max-width:520px">
+        <label>Servidor (WS/HTTP): <input id="srvUrl" style="width:100%;padding:10px;border-radius:8px;border:1px solid #345;background:#0b1320;color:#fff" placeholder="ws://SEU-IP:8080"></label>
+        <label>Seu nome: <input id="mpName" style="width:100%;padding:10px;border-radius:8px;border:1px solid #345;background:#0b1320;color:#fff" placeholder="Jogador"></label>
+        <div class="row"><button class="btn primary" id="btnCreateRoom">Criar sala</button><button class="btn" id="btnJoinRoom">Entrar por código</button></div>
+        <label>Código da sala: <input id="roomCode" style="width:100%;padding:10px;border-radius:8px;border:1px solid #345;background:#0b1320;color:#fff" placeholder="ABC123"></label>
+        <div id="mpStatus" class="sub" style="min-height:20px"></div>
+        <div id="mpLobby" class="hidden" style="background:#0b1320;border:1px solid #334;border-radius:10px;padding:10px">
+          <div id="mpRoomInfo" style="font-weight:800;color:#ffd54f"></div>
+          <div id="mpPlayers" class="sub" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:10px"><button class="btn primary" id="btnStartMp">Iniciar partida</button></div>
+          <div class="sub" style="margin-top:8px">O host inicia. Modo: <select id="mpMode" style="padding:6px;border-radius:6px;background:#0b1320;color:#fff"><option value="0">Battle Royale</option><option value="1">5v5 Tático</option><option value="2">Zumbis</option></select></div>
+        </div>
+      </div>
     </div>
   </div>
   <div id="how" class="overlay hidden">
@@ -459,13 +478,15 @@ class Game{
     if(!a.alive||a.down||a.reloadT>0||a.fireCd>0) return;
     if(a.ammo<=0){ if(a.reserve>0) { a.reloadT=0.9+a.weapon*0.1; } return; }
     const w=a.weapon; const pellets=WPELLETS[w]; a.fireCd=WRATE[w]*(this.mode===MODE_Z?Math.max(0.55,1-a.zRateLv*0.08):1); a.ammo--; a.planting=false;
+    let b0=null;
     for(let i=0;i<pellets;i++){
       const b=alloc(this.bullets); const sp=spreadMul*(WSPREAD[w] + (pellets>1?rnd(-0.05,0.05):0));
       const an=angle + (Math.random()-0.5)*sp*2;
       b.x=a.x+Math.cos(angle)*26; b.y=a.y+Math.sin(angle)*26; b.px=b.x; b.py=b.y; b.vx=Math.cos(an)*WSPEED[w]; b.vy=Math.sin(an)*WSPEED[w];
       b.life=WLIFE[w]; b.dmg=WDMG[w]*(this.mode===MODE_Z?1+((a===this.player?this.player.zDmgLv||0:0)*0.15):1); b.team=a.team; b.owner=a===this.player?1:2; b.color=a===this.player?(S.wskin==='Neon'?'#ff66ff':S.wskin==='Dourada'?'#ffd54f':S.wskin==='Tóxica'?'#76ff03':S.wskin==='Cyber'?'#00e5ff':S.wskin==='Fúria'?'#ff5252':'#fff59d'):(a.team===0?'#90caf9':'#ffab91');
+      if(!b0) b0=b;
     }
-    if(a===this.player){ this.shake=Math.min(10,this.shake+(w===2?4:w===4?8:1.5)); }
+    if(a===this.player){ this.shake=Math.min(10,this.shake+(w===2?4:w===4?8:1.5)); if(this.mp) { mpBroadcastShot(b0.x,b0.y,b0.vx,b0.vy,b0.dmg,b0.life,b0.color); } }
     this.emit(a.x+Math.cos(angle)*24,a.y+Math.sin(angle)*24,'#fff3a0',2,90,2,0.15);
   }
   damageActor(a,dmg,src,knock=120){
@@ -1267,6 +1288,102 @@ function startGame(mode){
   if(!isTouchDevice()) hudNote.classList.remove('hidden'); else hudNote.classList.add('hidden');
 }
 
+// ---------- Multiplayer (simple WS relay) ----------
+const MP = { ws:null, connected:false, code:null, id:null, host:false, peers:new Map(), started:false };
+function mpUrl(){
+  let u = document.getElementById('srvUrl').value.trim();
+  if(!u){ // default to same host
+    const proto = location.protocol==='https:'?'wss:':'ws:';
+    if(location.host) u = proto+'//'+location.host;
+  }
+  if(u.startsWith('http://')) u = 'ws://' + u.slice(7);
+  if(u.startsWith('https://')) u = 'wss://' + u.slice(8);
+  return u;
+}
+function mpSetStatus(t){ document.getElementById('mpStatus').textContent=t; }
+function mpRenderLobby(){
+  document.getElementById('mpRoomInfo').textContent = MP.code ? ('Sala: '+MP.code + (MP.host?' (você é host)':'')) : '';
+  const names = [...MP.peers.values()].map(p=>p.name||p.id);
+  document.getElementById('mpPlayers').textContent = 'Jogadores: ' + (names.length?names.join(', '):'só você');
+  document.getElementById('mpLobby').classList.toggle('hidden', !MP.code);
+  document.getElementById('btnStartMp').style.display = MP.host ? 'inline-block':'none';
+}
+function mpConnect(onOpen){
+  const url = mpUrl();
+  if(!url){ mpSetStatus('Informe o servidor (ex: ws://192.168.0.5:8080) ou rode server.js.'); return; }
+  try{
+    if(MP.ws) { try{MP.ws.close();}catch(e){} }
+    MP.ws = new WebSocket(url);
+    mpSetStatus('Conectando...');
+    MP.ws.onopen=()=>{ MP.connected=true; mpSetStatus('Conectado.'); onOpen&&onOpen(); };
+    MP.ws.onclose=()=>{ MP.connected=false; mpSetStatus('Desconectado.'); };
+    MP.ws.onerror=()=>{ mpSetStatus('Erro de conexão. Verifique o servidor.'); };
+    MP.ws.onmessage=(ev)=>{ let msg; try{ msg=JSON.parse(ev.data); }catch(e){return;} mpHandle(msg); };
+  }catch(e){ mpSetStatus('Erro: '+e.message); }
+}
+function mpSend(obj){ if(MP.ws && MP.ws.readyState===1) MP.ws.send(JSON.stringify(obj)); }
+function mpCreate(){
+  const name=document.getElementById('mpName').value.trim()||'Jogador';
+  mpConnect(()=> mpSend({type:'create',name,mode:parseInt(document.getElementById('mpMode').value||'0')}));
+}
+function mpJoin(){
+  const name=document.getElementById('mpName').value.trim()||'Jogador';
+  const code=document.getElementById('roomCode').value.trim().toUpperCase();
+  if(!code){ mpSetStatus('Digite o código.'); return; }
+  mpConnect(()=> mpSend({type:'join',name,code}));
+}
+function mpStart(){
+  if(!MP.host) return;
+  const mode=parseInt(document.getElementById('mpMode').value||'0');
+  mpSend({type:'start',mode});
+}
+function mpHandle(msg){
+  if(msg.type==='created'){ MP.code=msg.code; MP.id=msg.id; MP.host=true; MP.peers.clear(); MP.peers.set(msg.id,{id:msg.id,name:(document.getElementById('mpName').value.trim()||'Host')}); mpSetStatus('Sala criada. Compartilhe o código: '+msg.code); mpRenderLobby(); }
+  else if(msg.type==='joined'){ MP.code=msg.code; MP.id=msg.id; MP.host=false; MP.peers.clear(); MP.peers.set(msg.id,{id:msg.id,name:(document.getElementById('mpName').value.trim()||'Jogador')}); mpSetStatus('Entrou na sala '+msg.code); mpRenderLobby(); }
+  else if(msg.type==='peer'){ MP.peers.set(msg.id,{id:msg.id,name:msg.name||msg.id}); mpRenderLobby(); }
+  else if(msg.type==='leave'){ MP.peers.delete(msg.id); if(game) game.removeRemote(msg.id); mpRenderLobby(); }
+  else if(msg.type==='host'){ MP.host=true; mpSetStatus('Você virou o host.'); mpRenderLobby(); }
+  else if(msg.type==='start'){ mpStartGame(msg.mode||0, msg.seed||Date.now()); }
+  else if(msg.type==='error'){ mpSetStatus(msg.error||'Erro.'); }
+  else if(msg.type==='s'){ if(game) game.applyRemoteState(msg); }
+  else if(msg.type==='b'){ if(game) game.applyRemoteShot(msg); }
+  else if(msg.type==='hit'){ if(game) game.applyRemoteHit(msg); }
+}
+
+function mpStartGame(mode, seed){
+  MP.started=true;
+  hide(multi); hide(menu);
+  startGame(mode);
+  if(game){ game.mp=true; game.mpSeed=seed; game.remoteIds=new Set(); }
+  mpSetStatus('Partida iniciada.');
+}
+function mpBroadcastState(){
+  if(!game||!MP.ws||MP.ws.readyState!==1||!MP.code) return;
+  const p=game.player;
+  mpSend({type:'s',x:p.x,y:p.y,angle:p.angle,hp:p.hp,alive:p.alive,down:p.down,weapon:p.weapon,skin:S.skin,name:(document.getElementById('mpName').value.trim()||'Jogador'),score:p.kills});
+}
+function mpBroadcastShot(x,y,vx,vy,dmg,life,color){
+  if(!MP.ws||MP.ws.readyState!==1) return;
+  mpSend({type:'b',x,y,vx,vy,dmg,life,color});
+}
+
+Game.prototype.ensureRemote=function(id,name,skin){
+  if(!this.remoteIds) this.remoteIds=new Set();
+  let a=this.actors.find(o=>o.remoteId===id);
+  if(!a){ a=new Actor(); a.remoteId=id; a.bot=false; a.ai=false; a.name=name||'Amigo'; a.skinName=skin||'Recruta'; a.skin=(SKINS.find(s=>s.name===a.skinName)||SKINS[0]).color; a.x=WORLD/2; a.y=WORLD/2; a.team=0; this.actors.push(a); this.remoteIds.add(id); }
+  if(name) a.name=name;
+  if(skin){ a.skinName=skin; a.skin=(SKINS.find(s=>s.name===skin)||SKINS[0]).color; }
+  return a;
+}
+Game.prototype.removeRemote=function(id){ this.actors=this.actors.filter(a=>a.remoteId!==id); if(this.remoteIds) this.remoteIds.delete(id); }
+Game.prototype.applyRemoteState=function(msg){
+  const a=this.ensureRemote(msg.from,msg.name,msg.skin);
+  a.x=msg.x; a.y=msg.y; a.angle=msg.angle||0; a.hp=msg.hp; a.alive=!!msg.alive; a.down=!!msg.down; a.weapon=msg.weapon||0; a.kills=msg.score||0;
+}
+Game.prototype.applyRemoteShot=function(msg){
+  const b=alloc(this.bullets); b.x=msg.x; b.y=msg.y; b.px=b.x; b.py=b.y; b.vx=msg.vx; b.vy=msg.vy; b.life=msg.life||0.7; b.dmg=msg.dmg||18; b.team=9; b.owner=2; b.color=msg.color||'#90caf9';
+}
+
 // UI wiring
 document.getElementById('mBR').onclick=()=>startGame(MODE_BR);
 document.getElementById('mT5').onclick=()=>startGame(MODE_T5);
@@ -1279,6 +1396,11 @@ document.getElementById('missionsBack').onclick=()=>{ hide(missionsEl); show(men
 document.getElementById('howBack').onclick=()=>{ hide(howEl); show(menu); };
 document.getElementById('goMenu').onclick=endToMenu;
 document.getElementById('goAgain').onclick=()=>{ const m=game?game.mode:MODE_BR; hide(goEl); startGame(m); };
+document.getElementById('btnMulti').onclick=()=>{ hide(menu); show(multi); mpRenderLobby(); };
+document.getElementById('multiBack').onclick=()=>{ hide(multi); show(menu); };
+document.getElementById('btnCreateRoom').onclick=mpCreate;
+document.getElementById('btnJoinRoom').onclick=mpJoin;
+document.getElementById('btnStartMp').onclick=mpStart;
 
 window.addEventListener('keydown',e=>{
   if(e.key==='Escape' && !game){ hide(skinsEl); hide(missionsEl); hide(howEl); hide(goEl); show(menu); }
@@ -1290,9 +1412,11 @@ function updateBuyInput(){
 
 // Main loop
 let last=performance.now();
+let mpAcc=0;
 function frame(ts){
   const dt=Math.min(0.05, (ts-last)/1000); last=ts;
   if(game) game.update(dt);
+  if(game && game.mp){ mpAcc+=dt; if(mpAcc>0.08){ mpAcc=0; mpBroadcastState(); } }
   draw();
   requestAnimationFrame(frame);
 }

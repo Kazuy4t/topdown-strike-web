@@ -582,7 +582,7 @@ class Game{
 
     // auto shoot
     const aim=this.inputAim||{x:1,y:0,shooting:false};
-    if(aim.shooting && p.alive && !p.down){ this.shoot(p,Math.atan2(aim.y,aim.x),1); }
+    if((aim.shooting || this.autoFire) && p.alive && !p.down){ this.shoot(p,Math.atan2(aim.y,aim.x),1); }
     if(p.alive && p.ammo===0 && p.reloadT<=0 && p.reserve>0 && !p.planting) this.reloadPlayer();
 
     // 5v5 plant/defuse
@@ -1198,6 +1198,7 @@ function getButtons(W,H){
   list.push({id:'dash',label:'DASH',x:x-bw-10*dpr,y:H-86*dpr,w:bw,h:bh,color:'rgba(0,131,143,0.8)'});
   list.push({id:'reload',label:'RECAR',x:x-bw-10*dpr,y:H-136*dpr,w:bw,h:bh,color:'rgba(84,110,122,0.8)'});
   list.push({id:'action',label:actionLabel(),x:x-bw-10*dpr,y:H-186*dpr,w:bw,h:bh,color:'rgba(230,81,0,0.85)'});
+  list.push({id:'fire',label:(game&&game.autoFire?'AUTO ON':'AUTO TIRO'),x:x-bw-10*dpr,y:H-236*dpr,w:bw,h:bh,color:(game&&game.autoFire?'rgba(255,82,82,0.95)':'rgba(198,40,40,0.85)')});
   if(game && game.mode===MODE_T5 && game.t.inBuy){
     const names=['SMG','SHOTGUN','RIFLE','SNIPER','COLETE'];
     const ids=['smg','shotgun','rifle','sniper','armor'];
@@ -1229,6 +1230,7 @@ function handleTap(x,y){
     if(b.id==='dash') game.doDash();
     else if(b.id==='reload') game.reloadPlayer();
     else if(b.id==='action') game.doAction();
+    else if(b.id==='fire') game.autoFire=!game.autoFire;
     else if(b.id==='pause') game.paused=!game.paused;
     else if(b.id==='resume') game.paused=false;
     else if(b.id==='exit'){ endToMenu(); }

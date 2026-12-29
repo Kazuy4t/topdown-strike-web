@@ -521,9 +521,13 @@ class Game{
     const isTouch = [...pointers.values()].some(p=>p.type!=='mouse');
     // touch joysticks
     let movePtr=null, aimPtr=null;
+    const W=canvas.width,H=canvas.height;
+    const btns = (typeof getButtons==='function') ? getButtons(W,H) : [];
+    const onBtn = (px,py)=>btns.some(b=>px>=b.x&&px<=b.x+b.w&&py>=b.y&&py<=b.y+b.h);
     for(const [id,p] of pointers){
       if(p.type==='mouse') continue;
       const sx=p.sx*dpr, sy=p.sy*dpr;
+      if(onBtn(sx,sy)) continue;
       if(sx < canvas.width*0.45) { if(!movePtr) movePtr=p; }
       else { if(!aimPtr) aimPtr=p; }
     }
@@ -533,8 +537,10 @@ class Game{
       this.joyMove={ox:movePtr.sx*dpr,oy:movePtr.sy*dpr,x:mx,y:my,active:true};
     } else this.joyMove={active:false};
     if(aimPtr){
-      const dx=(aimPtr.x-aimPtr.sx), dy=(aimPtr.y-aimPtr.sy); const l=Math.hypot(dx,dy)||1; const m=Math.min(60,l);
-      aimX=dx/l; aimY=dy/l; shooting=l>10; this.joyAim={ox:aimPtr.sx*dpr,oy:aimPtr.sy*dpr,x:dx/l*(m/60),y:dy/l*(m/60),active:true,shooting};
+      const dx=(aimPtr.x-aimPtr.sx), dy=(aimPtr.y-aimPtr.sy); const l=Math.hypot(dx,dy); const m=Math.min(60,l);
+      if(l>8){ aimX=dx/l; aimY=dy/l; } else { aimX=Math.cos(this.player.angle); aimY=Math.sin(this.player.angle); }
+      shooting=true; // tocar no lado direito atira
+      this.joyAim={ox:aimPtr.sx*dpr,oy:aimPtr.sy*dpr,x:(l>0?dx/l:0)*(m/60),y:(l>0?dy/l:0)*(m/60),active:true,shooting};
     } else this.joyAim={active:false,shooting:false};
 
     // mouse
@@ -576,7 +582,7 @@ class Game{
 
     // auto shoot
     const aim=this.inputAim||{x:1,y:0,shooting:false};
-    if(aim.shooting && p.alive && !p.down && !this.t.inBuy){ this.shoot(p,Math.atan2(aim.y,aim.x),1); }
+    if(aim.shooting && p.alive && !p.down){ this.shoot(p,Math.atan2(aim.y,aim.x),1); }
     if(p.alive && p.ammo===0 && p.reloadT<=0 && p.reserve>0 && !p.planting) this.reloadPlayer();
 
     // 5v5 plant/defuse
